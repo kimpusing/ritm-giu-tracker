@@ -27,6 +27,7 @@ function setup(fetchImplementation) {
       value: '', textContent: '', disabled: false, open: false,
       classList: { add() {}, toggle() {}, remove() {} },
       reset() {}, reportValidity() { return true; }, focus() {},
+      setAttribute() {}, removeAttribute() {},
       showModal() { this.open = true; }, close() { this.open = false; },
     });
     return elements.get(selector);
@@ -249,4 +250,69 @@ test('new requests keep their creation label after failure and ignore repeated s
   assert.equal(h.calls.length, 1);
   assert.equal(h.element('#saveRequest').textContent, 'Create Request');
   assert.equal(h.element('#saveRequest').disabled, false);
+});
+
+test('renaming a request normalizes the visible ID and saves to the same record', async () => {
+  const h = setup((_url, options) => response([
+    { ...row, ...JSON.parse(options.body), updated_at: changedVersion },
+  ]));
+  h.context.openExistingRequest(row.id);
+  h.element('#displayId').value = ' giu-2026-00024 ';
+  await h.context.saveRequest();
+  assert.equal(h.calls[0].method, 'PATCH');
+  assert.equal(h.calls[0].url.searchParams.get('id'), 'eq.' + row.id);
+  assert.equal(h.calls[0].url.searchParams.get('updated_at'), 'eq.' + originalVersion);
+  assert.equal(JSON.parse(h.calls[0].body).display_id, 'GIU-2026-024');
+  assert.equal(h.evaluate('requests[0].displayId'), 'GIU-2026-024');
+});
+
+test('renaming to an invalid or already-used ID preserves the form without saving', async () => {
+  const h = setup();
+  h.evaluate('requests.push({...requests[0], id: "other", displayId: "GIU-2026-024"});');
+  h.context.openExistingRequest(row.id);
+  h.element('#notesText').value = 'Unsaved notes';
+  h.element('#displayId').value = 'GIU-2026-000';
+  await h.context.saveRequest();
+  assert.match(h.element('#displayIdError').textContent, /sequence number/);
+  h.element('#displayId').value = 'giu-2026-24';
+  await h.context.saveRequest();
+  assert.match(h.element('#displayIdError').textContent, /already assigned/);
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.element('#notesText').value, 'Unsaved notes');
+  assert.ok(h.element('#requestDialog').open);
+});
+
+test('a database conflict from another editor keeps the entered ID and shows an inline error', async () => {
+  const h = setup(() => response({
+    code: '23505',
+    message: 'duplicate key value violates unique constraint "giu_requests_display_id_key"',
+  }, 409));
+  h.context.openExistingRequest(row.id);
+  h.element('#displayId').value = 'GIU-2026-024';
+  await h.context.saveRequest();
+  assert.equal(h.calls.length, 1);
+  assert.match(h.element('#displayIdError').textContent, /already assigned/);
+  assert.equal(h.element('#displayId').value, 'GIU-2026-024');
+  assert.equal(h.evaluate('requests[0].displayId'), row.display_id);
+  assert.ok(h.element('#requestDialog').open);
+});
+
+test('a confirmed collision on an automatic ID gets a fresh ID on retry', async () => {
+  const h = setup((_url, options, call) => {
+    if (call === 1) return response({
+      code: '23505',
+      message: 'duplicate key value violates unique constraint "giu_requests_display_id_key"',
+    }, 409);
+    return response([{ ...row, ...JSON.parse(options.body), updated_at: changedVersion }]);
+  });
+  h.evaluate('globalThis.ids = ["GIU-2026-014", "GIU-2026-015"]; reserveNextDisplayId = async () => ({data: ids.shift()});');
+  await h.context.openNewRequest();
+  await h.context.saveRequest();
+  assert.match(h.element('#requestSaveMessage').textContent, /Select Create Request again/);
+  await h.context.saveRequest();
+  const [first, retry] = h.calls.map(call => JSON.parse(call.body));
+  assert.equal(first.display_id, 'GIU-2026-014');
+  assert.equal(retry.display_id, 'GIU-2026-015');
+  assert.equal(retry.id, first.id);
+  assert.equal(h.element('#requestDialog').open, false);
 });

@@ -215,12 +215,14 @@ let isSyncing = false;
 let profileError = "";
 let suggestedDisplayId = "";
 let editingRequestUpdatedAt = "";
+let originalDisplayId = "";
 let newRequestId = "";
 let profileNoticeShownForUser = "";
 let authMode = "sign-in";
 let authActionPending = false;
 let signInPending = false;
 let signOutNoticeTimer;
+let successToastTimer;
 let passwordRecoveryPending = false;
 
 const els = {
@@ -271,6 +273,9 @@ const els = {
   cancelRequest: document.querySelector("#cancelRequest"),
   requestId: document.querySelector("#requestId"),
   displayId: document.querySelector("#displayId"),
+  displayIdHelp: document.querySelector("#displayIdHelp"),
+  displayIdError: document.querySelector("#displayIdError"),
+  changeDisplayId: document.querySelector("#changeDisplayId"),
   labName: document.querySelector("#labName"),
   programName: document.querySelector("#programName"),
   projectName: document.querySelector("#projectName"),
@@ -407,6 +412,14 @@ function bindEvents() {
   els.saveRequest.addEventListener("click", saveRequest);
   els.deleteRequest.addEventListener("click", deleteRequest);
   els.closeRequestDialog.addEventListener("click", closeRequestDialog);
+  els.changeDisplayId.addEventListener("click", () => {
+    els.displayId.readOnly = false;
+    els.displayIdHelp.classList.remove("hidden");
+    els.changeDisplayId.classList.add("hidden");
+    els.displayId.focus();
+    els.displayId.select();
+  });
+  els.displayId.addEventListener("input", () => setDisplayIdError());
   els.cancelRequest.addEventListener("click", closeRequestDialog);
   els.closeDetailDialog.addEventListener("click", closeRequestSummary);
   els.closeDetailSummary.addEventListener("click", closeRequestSummary);
@@ -1523,7 +1536,7 @@ async function openNewRequest() {
     editingRequestUpdatedAt = "";
     newRequestId = crypto.randomUUID();
     suggestedDisplayId = nextDisplayId();
-    els.displayId.value = suggestedDisplayId;
+    prepareDisplayIdField(suggestedDisplayId, false);
     els.receivedDate.valueAsDate = new Date();
     els.targetDate.valueAsDate = addDays(new Date(), 14);
     updateStagePreview();
@@ -1546,7 +1559,7 @@ function openExistingRequest(id) {
   els.requestId.value = item.id;
   editingRequestUpdatedAt = item.serverUpdatedAt || "";
   newRequestId = "";
-  els.displayId.value = item.displayId;
+  prepareDisplayIdField(item.displayId, true);
   els.labName.value = item.lab;
   els.programName.value = item.program;
   els.projectName.value = item.project;
@@ -1562,6 +1575,26 @@ function openExistingRequest(id) {
   els.nextStepText.value = item.nextStep || "";
   updateStagePreview();
   els.dialog.showModal();
+}
+
+function prepareDisplayIdField(value, canChange) {
+  originalDisplayId = value;
+  els.displayId.value = value;
+  els.displayId.readOnly = true;
+  els.displayIdHelp.classList.add("hidden");
+  els.changeDisplayId.classList.toggle("hidden", !canChange);
+  setDisplayIdError();
+}
+
+function setDisplayIdError(message = "") {
+  els.displayIdError.textContent = message;
+  els.displayIdError.classList.toggle("hidden", !message);
+  if (message) {
+    els.displayId.setAttribute("aria-invalid", "true");
+    els.displayId.focus();
+  } else {
+    els.displayId.removeAttribute("aria-invalid");
+  }
 }
 
 function updateStagePreview() {
@@ -2028,10 +2061,25 @@ async function deleteUserProfileDirect(userId) {
 }
 
 async function saveRequest() {
+  if (els.saveRequest.disabled) return;
+  const isExisting = Boolean(els.requestId.value);
+  let displayId = els.displayId.value.trim();
+  setDisplayIdError();
+  if (isExisting && displayId !== originalDisplayId) {
+    const parts = /^GIU-(\d{4})-0*([1-9]\d{0,2})$/i.exec(displayId);
+    if (!parts) {
+      setDisplayIdError("Enter an ID like GIU-2026-024, with a sequence number from 001 to 999.");
+      return;
+    }
+    displayId = `GIU-${parts[1]}-${parts[2].padStart(3, "0")}`;
+    if (hasDuplicateDisplayId(displayId, els.requestId.value)) {
+      setDisplayIdError(`${displayId} is already assigned to another request.`);
+      return;
+    }
+  }
   if (!els.form.reportValidity()) return;
   if (!validateAssigneeSelection({ focus: true })) return;
 
-  if (els.saveRequest.disabled) return;
   els.saveRequest.disabled = true;
   els.saveRequest.textContent = "Saving...";
   setRequestSaveMessage("Saving request...", "info");
@@ -2039,11 +2087,10 @@ async function saveRequest() {
 
   try {
     const id = els.requestId.value || (newRequestId ||= crypto.randomUUID());
-    const isExisting = Boolean(els.requestId.value);
     const record = {
       id,
       serverUpdatedAt: editingRequestUpdatedAt,
-      displayId: els.displayId.value.trim(),
+      displayId,
       lab: els.labName.value.trim(),
       program: els.programName.value.trim(),
       project: els.projectName.value.trim(),
@@ -2072,7 +2119,7 @@ async function saveRequest() {
       els.displayId.value = record.displayId;
     }
 
-    if (hasDuplicateDisplayId(record.displayId, id)) {
+    if (!supabaseClient && !isExisting && hasDuplicateDisplayId(record.displayId, id)) {
       showToast(
         "Duplicate request ID",
         `${record.displayId} is already used. Use the suggested next request ID or choose a unique ID.`,
@@ -2092,6 +2139,7 @@ async function saveRequest() {
         editingRequestUpdatedAt = saved.record.serverUpdatedAt;
         newRequestId = "";
         els.dialogTitle.textContent = "Update Request";
+        prepareDisplayIdField(saved.record.displayId, true);
         setRequestSaveMessage(saveWarning, "error");
         showToast("Request partly saved", saveWarning, "warning");
         return;
@@ -2126,6 +2174,18 @@ async function saveSupabaseRequest(record, isExisting) {
   const result = await saveSupabaseRequestDirect(payload, record.id, isExisting, record.serverUpdatedAt);
 
   if (result.error) {
+    if (result.error.requestIdConflict) {
+      if (isExisting) {
+        els.displayId.readOnly = false;
+        els.displayIdHelp.classList.remove("hidden");
+        els.changeDisplayId.classList.add("hidden");
+        setRequestSaveMessage();
+        setDisplayIdError(result.error.message);
+        return false;
+      }
+      // A confirmed ID collision lets the next attempt reserve a fresh number.
+      suggestedDisplayId = record.displayId;
+    }
     showToast("Save failed", result.error.message, "warning");
     setRequestSaveMessage(result.error.message, "error");
     return false;
@@ -2185,9 +2245,11 @@ async function saveSupabaseRequestDirect(payload, requestId, isExisting, expecte
     const body = await response.json().catch(() => null);
 
     if (!response.ok) {
-      return {
-        error: { message: body?.message || `Supabase returned ${response.status} while saving this request.` },
-      };
+      const requestIdConflict = body?.code === "23505" && body.message?.includes('"giu_requests_display_id_key"');
+      const message = requestIdConflict
+        ? `${payload.display_id} is already assigned to another request. ${isExisting ? "Choose a different ID." : "Select Create Request again to get a new ID."}`
+        : body?.message || `Supabase returned ${response.status} while saving this request.`;
+      return { error: { message, requestIdConflict } };
     }
 
     if (!Array.isArray(body) || body.length !== 1 || body[0]?.id !== requestId || !body[0].updated_at) {
@@ -2979,7 +3041,7 @@ async function reserveDisplayIdDirect(year) {
 
 function hasDuplicateDisplayId(displayId, currentId = "") {
   const normalized = displayId.trim().toLowerCase();
-  return requests.some((item) => item.id !== currentId && item.displayId.toLowerCase() === normalized);
+  return requests.some((item) => item.id !== currentId && item.displayId.trim().toLowerCase() === normalized);
 }
 
 function stageProgressClass(stage) {
