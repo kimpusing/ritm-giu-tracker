@@ -6,7 +6,7 @@
     <title>GIU NRL Status Tracker</title>
     <link rel="icon" type="image/png" href="assets/ritm-logo-clean.png" />
     <link rel="apple-touch-icon" href="assets/ritm-logo-clean.png" />
-    <link rel="stylesheet" href="styles.css?v=266711dc96de" />
+    <link rel="stylesheet" href="styles.css?v=b3fe388614b3" />
   </head>
   <body class="is-starting">
     <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="true"></div>
@@ -53,9 +53,12 @@
 
     <main id="mainContent" tabindex="-1">
       <section class="startup-status">
-        <p id="startupMessage" role="status">Loading the GIU Tracker…</p>
-        <button class="secondary hidden" id="retryStartup" type="button">Retry</button>
-        <noscript><p>Enable JavaScript and reload to open the tracker.</p></noscript>
+        <div class="startup-card">
+          <p id="startupMessage" role="status">Loading the GIU Tracker…</p>
+          <div class="loading-track" aria-hidden="true"><span></span></div>
+          <button class="secondary hidden" id="retryStartup" type="button">Retry</button>
+          <noscript><p class="startup-noscript">Enable JavaScript and reload to open the tracker.</p></noscript>
+        </div>
       </section>
 
       <section class="signin-landing hidden" id="signInLanding" aria-label="Sign in">
@@ -368,7 +371,7 @@
           </div>
           <p class="eyebrow">GIU NRL Status Tracker</p>
           <h2 id="signInLoaderTitle" tabindex="-1">Getting your tracker ready</h2>
-          <div class="sign-in-loader-track" aria-hidden="true"><span></span></div>
+          <div class="loading-track" aria-hidden="true"><span></span></div>
           <p id="signInProgress" role="status"></p>
         </div>
       </section>

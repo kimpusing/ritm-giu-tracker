@@ -373,11 +373,37 @@ main {
 .is-starting .startup-status {
   display: grid;
   flex: 1;
-  place-content: center;
-  justify-items: center;
-  gap: 12px;
-  color: var(--muted);
-  text-align: center;
+  place-items: center;
+}
+
+.startup-card {
+  display: grid;
+  gap: 14px;
+  width: min(100%, 380px);
+  padding: clamp(18px, 4vw, 24px);
+  border: 1px solid var(--line);
+  border-inline-start: 4px solid var(--accent);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--soft-shadow);
+}
+
+#startupMessage {
+  color: var(--deep);
+  font-weight: 650;
+}
+
+#retryStartup {
+  justify-self: start;
+}
+
+.startup-card:has(#retryStartup:not(.hidden), .startup-noscript) {
+  border-inline-start-color: var(--amber);
+}
+
+.startup-card:has(#retryStartup:not(.hidden), .startup-noscript) .loading-track,
+.startup-card:has(.startup-noscript) #startupMessage {
+  display: none;
 }
 
 .show-signin {
@@ -1806,31 +1832,34 @@ body:has(#authDialog.is-signing-in[open]) {
   min-height: 2lh;
 }
 
-.sign-in-loader-track {
-  width: min(100%, 176px);
+.loading-track {
   height: 4px;
-  margin: 16px auto 10px;
   overflow: hidden;
   background: var(--line);
   border-radius: 4px;
 }
 
-.sign-in-loader-track span {
+.sign-in-loader .loading-track {
+  width: min(100%, 176px);
+  margin: 16px auto 10px;
+}
+
+.loading-track span {
   display: block;
   width: 36%;
   height: 100%;
   border-radius: inherit;
   background: linear-gradient(90deg, #71aaa5, var(--accent));
-  animation: sign-in-progress 1.6s ease-in-out infinite alternate;
+  animation: loading-progress 1.6s ease-in-out infinite alternate;
 }
 
-@keyframes sign-in-progress {
+@keyframes loading-progress {
   from { transform: translateX(0); }
   to { transform: translateX(177%); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sign-in-loader-track span {
+  .loading-track span {
     animation: none;
     margin-inline: auto;
   }
