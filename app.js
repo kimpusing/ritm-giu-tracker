@@ -363,6 +363,18 @@ const authViews = {
 initialize();
 
 async function initialize() {
+  document.querySelector("#retryStartup").addEventListener("click", () => window.location.reload());
+  try {
+    await prepareTracker();
+    document.body.classList.remove("is-starting");
+    if (!window.location.hash) window.scrollTo(0, 0);
+  } catch {
+    document.querySelector("#startupMessage").textContent = "The tracker couldn’t start. Check your connection and try again.";
+    document.querySelector("#retryStartup").classList.remove("hidden");
+  }
+}
+
+async function prepareTracker() {
   localStorage.setItem(lastViewedKey, new Date().toISOString());
   fillSelect(els.stageName, stages);
   fillSelect(els.statusName, statuses);
@@ -467,22 +479,17 @@ function bindEvents() {
 
 async function initializeDataSource() {
   const config = window.GIU_SUPABASE_CONFIG || {};
-  const hasCredentials = Boolean(config.url && config.anonKey);
-  const hasConfig = Boolean(hasCredentials && window.supabase);
+  if (!config.url || !config.anonKey) {
+    const { protocol, hostname } = window.location;
+    const localPreview = protocol === "file:" || ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
+    if (!localPreview) throw new Error("Tracker configuration is unavailable.");
 
-  if (!hasCredentials) {
     requests = loadLocalRequests();
     setMode("Demo mode", "Local browser storage");
-    updateAccessControls();
     return;
   }
 
-  if (!window.supabase) {
-    requests = [];
-    setMode("Connection issue", "Supabase client script did not load");
-    updateAccessControls();
-    return;
-  }
+  if (!window.supabase) throw new Error("Supabase client script did not load.");
 
   passwordRecoveryPending = hasPasswordRecoveryRedirect();
   supabaseClient = window.supabase.createClient(config.url, config.anonKey, {
@@ -505,9 +512,7 @@ async function initializeDataSource() {
   if (hasPasswordRecoveryRedirect()) {
     passwordRecoveryPending = true;
   }
-  if (currentUser) {
-    await ensurePendingProfile();
-  }
+  // loadProfile repairs a missing profile after the first read.
   await loadProfile();
   await loadSupabaseRequests();
   setupPassiveSync();
@@ -518,8 +523,8 @@ async function initializeDataSource() {
 
 function listenForAuthChanges() {
   supabaseClient.auth.onAuthStateChange(async (event, session) => {
-    // The password submit handler loads the workspace after the auth call settles.
-    if (signInPending && event === "SIGNED_IN") return;
+    // Startup restores the session explicitly, and the password form handles its own sign-in.
+    if (event === "INITIAL_SESSION" || (signInPending && event === "SIGNED_IN")) return;
     currentSession = session || null;
     cachedAccessToken = session?.access_token || "";
     currentUser = session?.user || null;
@@ -2619,7 +2624,8 @@ async function passwordSignIn() {
     if (completed) closeAuthDialog();
     setSignInLoading(false);
     if (completed) {
-      document.querySelector("#mainContent").focus();
+      document.querySelector("#mainContent").focus({ preventScroll: true });
+      window.scrollTo(0, 0);
     } else {
       els.authMessage.focus();
     }

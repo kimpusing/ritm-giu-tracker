@@ -362,6 +362,24 @@ main {
   padding: 20px clamp(16px, 4vw, 44px) 32px;
 }
 
+.startup-status {
+  display: none;
+}
+
+.is-starting :is(.header-actions, #summaryGrid, #workspace, #signInLanding, #sessionInfo) {
+  display: none;
+}
+
+.is-starting .startup-status {
+  display: grid;
+  flex: 1;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  color: var(--muted);
+  text-align: center;
+}
+
 .show-signin {
   background: #f4f8fa;
 }

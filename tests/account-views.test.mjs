@@ -8,6 +8,8 @@ const source = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
 function setup(auth, location = new URL('https://giu-test.invalid/')) {
   const elements = new Map();
   let focused;
+  let focusOptions;
+  const scrolls = [];
   function element(selector) {
     if (!elements.has(selector)) {
       const classes = new Set();
@@ -16,9 +18,10 @@ function setup(auth, location = new URL('https://giu-test.invalid/')) {
         classList: {
           toggle(name, active) { if (active) classes.add(name); else classes.delete(name); },
           contains(name) { return classes.has(name); },
+          remove(name) { classes.delete(name); },
         },
         closest: () => element(selector + '-label'),
-        focus() { focused = selector; },
+        focus(options) { focused = selector; focusOptions = options; },
         setAttribute() {}, removeAttribute() {}, reset() {},
         showModal() { this.open = true; },
         close() { this.open = false; },
@@ -32,6 +35,7 @@ function setup(auth, location = new URL('https://giu-test.invalid/')) {
     crypto: { randomUUID },
     window: {
       setTimeout, clearTimeout,
+      scrollTo: (x, y) => scrolls.push([x, y]),
       location,
       history: { replaceState(_state, _title, url) { location.href = url; } },
     },
@@ -42,6 +46,7 @@ function setup(auth, location = new URL('https://giu-test.invalid/')) {
   return {
     element, open: mode => context.openAuthDialog(mode), switchTo: mode => context.setAuthMode(mode),
     submit: () => context.handleAuthSubmit({ preventDefault() {} }), focused: () => focused,
+    focusOptions: () => focusOptions, scrolls,
     evaluate: script => vm.runInContext(script, context),
   };
 }
@@ -149,6 +154,7 @@ test('sign-in keeps the loader open until the queue resolves and restores the fo
   await h.submit();
   assert.match(h.element('#authMessage').textContent, /Check your email and password/);
   assert.ok(h.element('#signInLoader').classList.contains('hidden'));
+  assert.deepEqual(h.scrolls, []);
   result = { data: { session: { access_token: 'sample', user: { id: 'sample' } } } };
   const submission = h.submit();
   await new Promise(resolve => setImmediate(resolve));
@@ -158,6 +164,8 @@ test('sign-in keeps the loader open until the queue resolves and restores the fo
   await submission;
   assert.equal(h.element('#authDialog').open, false);
   assert.equal(h.focused(), '#mainContent');
+  assert.equal(h.focusOptions().preventScroll, true);
+  assert.deepEqual(h.scrolls, [[0, 0]]);
 });
 
 test('workspace controls reflect the role and disappear after the session ends', () => {
@@ -173,4 +181,45 @@ test('workspace controls reflect the role and disappear after the session ends',
   h.evaluate('currentUser = currentProfile = null; updateAccessControls();');
   assert.ok(h.element('#workspace').classList.contains('hidden'));
   assert.ok(!h.element('#signInLanding').classList.contains('hidden'));
+});
+
+test('startup reads an existing account and queue once when Supabase emits its initial session', async () => {
+  const h = setup({});
+  await h.evaluate(`(async () => {
+    const session = { user: { id: "sample" }, access_token: "preview-token" };
+    const client = { auth: {
+      onAuthStateChange(callback) { callback("INITIAL_SESSION", session); },
+      async getSession() { return { data: { session } }; },
+    } };
+    window.GIU_SUPABASE_CONFIG = { url: "https://db.example.invalid", anonKey: "preview-key" };
+    window.supabase = { createClient: () => client };
+    setupPassiveSync = () => {};
+    globalThis.startupReads = [];
+    loadProfile = async () => startupReads.push("profile:" + currentUser.id);
+    loadSupabaseRequests = async () => startupReads.push("queue");
+    ensurePendingProfile = () => startupReads.push("unnecessary profile check");
+    await initializeDataSource();
+  })()`);
+  assert.equal(h.evaluate('JSON.stringify(startupReads)'), '["profile:sample","queue"]');
+});
+
+test('a missing hosted configuration cannot open the local demo', async () => {
+  const h = setup({});
+  await assert.rejects(h.evaluate('initializeDataSource()'), /configuration is unavailable/);
+  h.evaluate('loadLocalRequests = () => []');
+  h.evaluate('window.location = new URL("http://localhost:8000/")');
+  await h.evaluate('initializeDataSource()');
+  assert.equal(h.element('#syncBadge').textContent, 'Demo mode');
+});
+
+test('startup opens at the top and respects explicit hash links', async () => {
+  for (const [hash, expectedScrolls] of [['', [[0, 0]]], ['#mainContent', []]]) {
+    const h = setup({}, new URL('https://giu-test.invalid/' + hash));
+    h.element('#retryStartup').addEventListener = () => {};
+    h.element('body').classList.toggle('is-starting', true);
+    h.evaluate('prepareTracker = async () => {};');
+    await h.evaluate('initialize()');
+    assert.equal(h.element('body').classList.contains('is-starting'), false);
+    assert.deepEqual(h.scrolls, expectedScrolls);
+  }
 });
